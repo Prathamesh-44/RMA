@@ -1,0 +1,387 @@
+==== slurm.conf lines needed (QoS, preemption, partitions only) ====
+Put these in slurm.conf on the controller and copy it to all nodes. Then run: sudo systemctl restart slurmctld
+JobAcctGatherType=jobacct_gather/linux
+AccountingStorageType=accounting_storage/slurmdbd
+AccountingStorageEnforce=associations,limits,qos
+PriorityType=priority/multifactor
+PriorityWeightQOS=100000
+PreemptType=preempt/qos
+PreemptMode=requeue
+
+NodeName=controller CPUs=9 RealMemory=4096 State=UNKNOWN
+NodeName=compute1,compute2 Procs=6 RealMemory=4096 State=UNKNOWN
+
+PartitionName=debug    Nodes=ALL          Default=YES State=UP MaxTime=INFINITE
+PartitionName=compute  Nodes=compute[1-2] Default=NO  State=UP MaxTime=INFINITE
+PartitionName=training Nodes=compute[1-2] Default=NO  State=UP MaxTime=INFINITE AllowGroups=students
+PartitionName=bio_gpu  Nodes=controller   Default=NO  State=UP MaxTime=INFINITE AllowGroups=bio_lab
+
+==== Assignment 2 ====
+
+--- A2-Q1: cluster information ---
+sinfo
+sinfo -N -l
+
+--- A2-Q2: running jobs ---
+squeue
+squeue -u $USER
+
+--- A2-Q3: welcome.sh ---
+#!/bin/bash
+#SBATCH --job-name=welcome
+#SBATCH --output=welcome-%j.out
+echo Welcome to the Slurm cluster!
+echo User: $(whoami)
+echo Date: $(date)
+echo Host: $(hostname)
+
+--- A2-Q4: sum.sh ---
+#!/bin/bash
+#SBATCH --job-name=sum
+#SBATCH --output=sum-%j.out
+a=10
+b=20
+echo Sum of $a and $b is $((a + b))
+
+--- A2-Q5: count.sh ---
+#!/bin/bash
+#SBATCH --job-name=count
+#SBATCH --output=count-%j.out
+for i in {1..10}; do
+  echo $i
+done
+
+--- A2-Q6: timelimit.sh (5 minutes) ---
+#!/bin/bash
+#SBATCH --job-name=timelimit
+#SBATCH --time=00:05:00
+#SBATCH --output=timelimit-%j.out
+sleep 30
+
+--- A2-Q7: cpu2.sh (2 CPUs) ---
+#!/bin/bash
+#SBATCH --job-name=cpu2
+#SBATCH --cpus-per-task=2
+#SBATCH --output=cpu2-%j.out
+echo CPUs: $SLURM_CPUS_PER_TASK
+nproc
+
+--- A2-Q8: mem1g.sh (1 GB) ---
+#!/bin/bash
+#SBATCH --job-name=mem1g
+#SBATCH --mem=1G
+#SBATCH --output=mem1g-%j.out
+free -h
+
+--- A2-Q9: long10.sh (run 10 minutes, then cancel) ---
+#!/bin/bash
+#SBATCH --job-name=long10
+#SBATCH --output=long10-%j.out
+sleep 600
+sbatch long10.sh
+squeue
+scancel <jobid>
+
+==== Assignment 3 ====
+
+--- A3-Q1: pending jobs only ---
+squeue -t PENDING
+
+--- A3-Q2: real-time usage of a running job ---
+sstat -j <jobid>.batch --format=JobID,AveCPU,MaxRSS,AveRSS
+
+--- A3-Q3: exit code of a finished job ---
+sacct -j <jobid> --format=JobID,State,ExitCode
+
+--- A3-Q4: details of a finished job ---
+sacct -j <jobid> --format=JobID,JobName,AllocCPUS,Elapsed,MaxRSS,State,ExitCode
+
+--- A3-Q5: mkusers.sh (submit with: sudo env PATH=$PATH sbatch mkusers.sh) ---
+#!/bin/bash
+#SBATCH --job-name=mkusers
+#SBATCH --output=mkusers-%j.out
+for i in {1..5}; do
+  id user$i &>/dev/null || useradd -m user$i
+done
+getent passwd | grep ^user
+
+--- A3-Q6: sshcheck.sh ---
+#!/bin/bash
+#SBATCH --job-name=sshcheck
+#SBATCH --output=ssh-%j.out
+if systemctl is-active --quiet ssh; then
+  echo SSH is running on $(hostname)
+else
+  echo SSH is NOT running on $(hostname)
+fi
+
+--- A3-Q7: diskcheck.sh ---
+#!/bin/bash
+#SBATCH --job-name=diskcheck
+#SBATCH --output=disk-%j.out
+df -h
+du -sh /tmp
+
+--- A3-Q8: filecheck.sh ---
+#!/bin/bash
+#SBATCH --job-name=filecheck
+#SBATCH --output=file-%j.out
+FILE=/tmp/slurmAssign/input1.txt
+if [ -f $FILE ]; then
+  echo $FILE exists
+else
+  echo $FILE does not exist
+fi
+
+--- A3-Q9a: create input files and process.sh ---
+mkdir slurmAssign && cd slurmAssign
+echo data one   > input1.txt
+echo data two   > input2.txt
+echo data three > input3.txt
+printf '#!/bin/bash\necho Processing $1 on $(hostname)\ncat $1\n' > process.sh
+
+--- A3-Q9b: run_inputs.sh (1 CPU, 1 GB per task) ---
+#!/bin/bash
+#SBATCH --job-name=inputs
+#SBATCH --array=1-3
+#SBATCH --cpus-per-task=1
+#SBATCH --mem=1G
+#SBATCH --chdir=/tmp/slurmAssign
+#SBATCH --output=/tmp/slurmAssign/inputs-%A_%a.out
+bash /tmp/slurmAssign/process.sh /tmp/slurmAssign/input${SLURM_ARRAY_TASK_ID}.txt
+
+--- A3-Q9c: copy to the nodes, then submit ---
+cd ..
+sudo scp -r slurmAssign/ acts@compute1:/tmp/
+sudo scp -r slurmAssign/ acts@compute2:/tmp/
+cp -r slurmAssign /tmp/
+sbatch /tmp/slurmAssign/run_inputs.sh
+
+--- A3-Q10a: worker.sh ---
+#!/bin/bash
+#SBATCH --job-name=varres
+#SBATCH --output=varres-%A_%a.out
+echo Task $SLURM_ARRAY_TASK_ID CPUs $SLURM_CPUS_PER_TASK on $(hostname)
+sleep 60
+
+--- A3-Q10b: submit_all.sh (different CPU and memory per task) ---
+#!/bin/bash
+sbatch --array=1 --cpus-per-task=1 --mem=500M worker.sh
+sbatch --array=2 --cpus-per-task=2 --mem=1G   worker.sh
+sbatch --array=3 --cpus-per-task=4 --mem=2G   worker.sh
+
+==== Assignment 4 ====
+
+--- A4-Q1: short10.sh ---
+#!/bin/bash
+#SBATCH --job-name=short10
+#SBATCH --cpus-per-task=1
+#SBATCH --time=00:05:00
+#SBATCH --output=short10-%j.out
+sleep 10
+
+--- A4-Q2: submit and check queue, details, output ---
+sbatch short10.sh
+squeue
+scontrol show job <jobid>
+cat short10-<jobid>.out
+
+--- A4-Q3: mem4g.sh ---
+#!/bin/bash
+#SBATCH --job-name=mem4g
+#SBATCH --mem=4G
+#SBATCH --output=mem4g-%j.out
+free -m
+
+--- A4-Q4: multinode.sh (2 nodes x 4 tasks) ---
+#!/bin/bash
+#SBATCH --job-name=multinode
+#SBATCH --nodes=2
+#SBATCH --ntasks-per-node=4
+#SBATCH --output=multinode-%j.out
+srun hostname
+
+--- A4-Q5a: myscript.sh ---
+#!/bin/bash
+echo Running on $(hostname) at $(date)
+
+--- A4-Q5b: job5.sh ---
+#!/bin/bash
+#SBATCH --job-name=job5
+#SBATCH --nodes=1
+#SBATCH --cpus-per-task=2
+#SBATCH --mem=2G
+#SBATCH --time=00:10:00
+#SBATCH --output=slurm-%j.out
+bash ./myscript.sh
+
+--- A4-Q6: killtest.sh (2 minute limit, sleeps 5 minutes) ---
+#!/bin/bash
+#SBATCH --job-name=killtest
+#SBATCH --time=00:02:00
+#SBATCH --output=killtest-%j.out
+sleep 300
+sacct -j <jobid> --format=JobID,State,Elapsed,Timelimit
+
+--- A4-Q7: sequential.sh (3 scripts one after another) ---
+#!/bin/bash
+#SBATCH --job-name=sequential
+#SBATCH --ntasks=1
+#SBATCH --cpus-per-task=1
+#SBATCH --output=sequential-%j.out
+./task1.sh
+./task2.sh
+./task3.sh
+
+--- A4-Q8: node reasons, long format ---
+sinfo -R -l
+
+==== Assignment 5 ====
+
+--- A5-1: create QoS ---
+sacctmgr -i add qos high
+sacctmgr -i add qos low
+
+--- A5-2: configure limits ---
+sacctmgr -i modify qos where name=high set Priority=1000 MaxJobsPU=10 MaxSubmitJobsPU=4
+sacctmgr -i modify qos where name=low  set Priority=100  MaxJobsPU=2  MaxSubmitJobsPU=2
+sacctmgr show qos format=Name,Priority,MaxJobsPU,MaxSubmitJobsPU
+
+--- A5-3: assign users ---
+sacctmgr -i add account hpcgroup
+sacctmgr -i add user acts account=hpcgroup
+sacctmgr -i modify user where name=acts set qos+=high,low
+
+--- A5-4a: test.sh ---
+#!/bin/bash
+#SBATCH --job-name=qos_test
+#SBATCH --ntasks=2
+#SBATCH --time=00:10:00
+sleep 300
+
+--- A5-4b: submit jobs ---
+sbatch --qos=low test.sh
+sbatch --qos=high test.sh
+sbatch --qos=high --time=05:00:00 test.sh
+
+--- A5-5: observe scheduling ---
+squeue -u acts -o "%.18i %.9P %.8j %.8u %.2t %.10M %.6D %q"
+sprio -l
+
+--- A5-6: generate reports ---
+sreport cluster AccountUtilizationByUser start=2026-12-01 end=2026-12-08 -t hours
+sreport user TopUsage start=2026-12-01 end=2026-12-08
+
+==== Assignment 6 ====
+
+--- A6-Q1: give jdoe (physics) access to high_priority ---
+sacctmgr -i add qos high_priority
+sacctmgr -i modify user where name=jdoe account=physics set qos+=high_priority
+
+--- A6-Q2: developer QoS, max 5 running jobs per user ---
+sacctmgr -i add qos developer
+sacctmgr -i modify qos developer set MaxJobsPU=5
+
+--- A6-Q3a: critical QoS that preempts normal ---
+sacctmgr -i add qos critical
+sacctmgr -i modify qos critical set Priority=1000 Preempt=normal PreemptMode=requeue
+sacctmgr -i modify user where name=acts set qos+=normal,critical
+
+--- A6-Q3b: victim.sh (normal QoS, fills compute1) ---
+#!/bin/bash
+#SBATCH --job-name=victim
+#SBATCH --qos=normal
+#SBATCH --nodelist=compute1
+#SBATCH --ntasks=6
+#SBATCH --requeue
+#SBATCH --output=victim-%j.out
+sleep 600
+
+--- A6-Q3c: urgent.sh (critical QoS) ---
+#!/bin/bash
+#SBATCH --job-name=urgent
+#SBATCH --qos=critical
+#SBATCH --nodelist=compute1
+#SBATCH --ntasks=6
+#SBATCH --output=urgent-%j.out
+sleep 60
+
+--- A6-Q3d: run the scenario ---
+sbatch victim.sh
+sbatch urgent.sh
+squeue
+scontrol show job <victimid> | grep -E 'JobState|Restarts'
+
+==== Assignment 7 ====
+
+--- A7-Q1: ps_status.sh ---
+#!/bin/bash
+#SBATCH --job-name=ps_status
+#SBATCH --nodes=2
+#SBATCH --ntasks-per-node=4
+#SBATCH --mem-per-cpu=500M
+#SBATCH --time=00:10:00
+#SBATCH --output=ps-%j.out
+srun --ntasks=2 --ntasks-per-node=1 ps aux
+
+--- A7-Q2: array_dir.sh ---
+#!/bin/bash
+#SBATCH --job-name=arraydir
+#SBATCH --array=1-10
+#SBATCH --output=arraydir-%A_%a.out
+mkdir -p output_${SLURM_ARRAY_TASK_ID}
+
+==== AllowGroups ====
+
+--- AG-1: create group and users (run on all nodes) ---
+sudo groupadd -g 2001 students
+sudo useradd -m -u 3001 -G students alice
+sudo useradd -m -u 3002 bob
+
+--- AG-2: apply the partition and check it ---
+scontrol reconfigure
+scontrol show partition training | grep AllowGroups
+
+--- AG-3: train_job.sh ---
+#!/bin/bash
+#SBATCH --partition=training
+#SBATCH --job-name=train_job
+#SBATCH --output=train-%j.out
+whoami
+id
+hostname
+
+--- AG-4: test member and non-member (run as root, from /tmp) ---
+cd /tmp
+sudo -u alice env PATH=$PATH sbatch -p training --wrap='hostname'
+sudo -u bob env PATH=$PATH sbatch -p training --wrap='hostname'
+Alice is accepted. Bob is refused with "User's group not permitted to use this partition". Do not test with acts, because the SlurmUser is always allowed.
+
+==== Reservations (run as acts, the SlurmUser) ====
+
+--- RES-1: create now ---
+scontrol create reservation ReservationName=lab_res StartTime=now Duration=60 Users=acts Nodes=compute1
+
+--- RES-2: maintenance window ---
+scontrol create reservation ReservationName=maint_win StartTime=2026-12-20T09:00:00 Duration=02:00:00 Users=root Nodes=compute2 Flags=MAINT,IGNORE_JOBS
+
+--- RES-3: reservation for an account ---
+scontrol create reservation ReservationName=physics_res StartTime=now Duration=120 Accounts=physics NodeCnt=1
+
+--- RES-4: show reservations ---
+scontrol show reservation
+sinfo -T
+
+--- RES-5: res_job.sh (job inside a reservation) ---
+#!/bin/bash
+#SBATCH --job-name=res_job
+#SBATCH --reservation=lab_res
+#SBATCH --ntasks=1
+#SBATCH --time=00:05:00
+#SBATCH --output=res-%j.out
+hostname
+sleep 30
+
+--- RES-6: update and delete ---
+scontrol update ReservationName=lab_res Duration=120
+scontrol delete ReservationName=lab_res
